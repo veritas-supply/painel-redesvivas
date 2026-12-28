@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Painel</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  body{margin:0}
+  .porta,.porta *{box-sizing:border-box}
+  .porta{min-height:100vh;display:grid;place-items:center;padding:24px;background:#f5f7fb;font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;color:#172339;margin:0}
+  .porta form{width:min(380px,100%);background:#fff;border:1px solid #dce3ee;border-radius:16px;padding:28px;box-shadow:0 4px 12px #1420370f;display:flex;flex-direction:column;gap:14px}
+  .porta form[hidden]{display:none}
+  .porta h1{margin:0;font-size:22px;font-weight:600}
+  .porta .apoio{margin:-6px 0 2px;font-size:14.5px;color:#526176;min-height:0}
+  .porta label{display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:500;color:#526176}
+  .porta input{height:44px;border:1px solid #78879a;border-radius:8px;padding:0 12px;font:inherit;font-size:16px;color:#172339}
+  .porta input:focus{outline:2px solid #4f85ef;outline-offset:1px}
+  .porta button[type=submit]{height:46px;border:0;border-radius:8px;background:#245bd8;color:#fff;font:inherit;font-size:16px;font-weight:500;cursor:pointer;margin-top:4px}
+  .porta button:disabled{opacity:.6;cursor:default}
+  .porta .leve{border:0;background:none;color:#1b49b2;font:inherit;font-size:14.5px;cursor:pointer;padding:4px;align-self:center}
+  .porta .leve:hover{text-decoration:underline}
+  .porta .recado{margin:0;font-size:14px;min-height:20px;color:#ae243b}
+  .porta .recado.bom{color:#126749}
+</style>
+</head>
+<body>
+<!-- Esta página é só a porta: a tela de login. O programa do painel e os dados ficam guardados atrás do
+     login e só chegam aqui depois que a senha confere. Nada do projeto está escrito neste arquivo. -->
+<div class="porta" id="porta" hidden>
+  <form id="entrar">
+    <h1>Painel</h1>
+    <label>E-mail<input type="email" id="email" autocomplete="username" required></label>
+    <label>Senha<input type="password" id="senha" autocomplete="current-password" required></label>
+    <button type="submit" id="botao">Entrar</button>
+    <button type="button" class="leve" id="esqueci">Esqueci a senha</button>
+    <p class="recado" id="recado" role="alert"></p>
+  </form>
+  <form id="criar" hidden>
+    <h1>Crie a sua senha</h1>
+    <p class="apoio">Ela vale para entrar no painel daqui em diante. Use pelo menos 10 letras ou números.</p>
+    <label>Senha nova<input type="password" id="nova" autocomplete="new-password" minlength="10" required></label>
+    <label>Repita a senha<input type="password" id="nova2" autocomplete="new-password" minlength="10" required></label>
+    <button type="submit" id="botao2">Guardar a senha e entrar</button>
+    <p class="recado" id="recado2" role="alert"></p>
+  </form>
+</div>
+<script src="config.js"></script>
+<script>
+(function () {
+  'use strict';
+  const BASE = window.PAINEL.url, CHAVE = window.PAINEL.chave, GUARDADO = 'painel.sessao', ESCOLHA = 'painel.projeto';
+  const $ = (s) => document.querySelector(s);
+  const ler = () => { try { return JSON.parse(localStorage.getItem(GUARDADO)); } catch (_) { return null; } };
+  const guardar = (s) => { try { s ? localStorage.setItem(GUARDADO, JSON.stringify(s)) : localStorage.removeItem(GUARDADO); } catch (_) { /* sem armazenamento: a sessão vale só nesta aba */ } };
+  let sessao = ler();
+  // As páginas do Instagram que este login vê, e a que está aberta. A escolha fica guardada neste navegador.
+  let projetos = [], projeto = '';
+  const lembrar = (id) => { try { localStorage.setItem(ESCOLHA, id); } catch (_) { /* sem armazenamento: abre sempre a primeira */ } };
+  const lembrado = () => { try { return localStorage.getItem(ESCOLHA); } catch (_) { return null; } };
+
+  async function autenticar(tipo, corpo) {
+    const r = await fetch(`${BASE}/auth/v1/token?grant_type=${tipo}`, { method: 'POST', headers: { apikey: CHAVE, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) });
+    if (!r.ok) throw new Error(r.status === 400 ? 'E-mail ou senha não conferem.' : 'Não consegui entrar agora. Tente de novo.');
+    const d = await r.json();
+    sessao = { acesso: d.access_token, renovar: d.refresh_token, vence: Date.now() + d.expires_in * 1000 };
+    guardar(sessao);
+  }
+  function sair() { sessao = null; guardar(null); location.reload(); }
+  // O crachá vale uma hora; perto de vencer, troca por outro sem pedir a senha de novo.
+  async function cracha() {
+    if (!sessao) throw new Error('sem sessão');
+    if (sessao.vence - Date.now() < 90000) await autenticar('refresh_token', { refresh_token: sessao.renovar });
+    return sessao.acesso;
+  }
+  async function chamar(caminho, opcoes = {}) {
+    const r = await fetch(`${BASE}${caminho}`, Object.assign({ cache: 'no-store' }, opcoes, { headers: Object.assign({ apikey: CHAVE, Authorization: `Bearer ${await cracha()}` }, opcoes.headers || {}) }));
+    if (r.status === 401) { sair(); throw new Error('O login venceu. Entre de novo.'); }
+    return r;
+  }
+  const json = async (caminho, opcoes) => { const r = await chamar(caminho, opcoes); if (!r.ok) throw new Error(`o servidor respondeu ${r.status}`); return r.json(); };
+  const arquivo = async (nome) => { const r = await chamar(`/storage/v1/object/authenticated/rv-painel/${nome}`); if (!r.ok) throw new Error(r.status === 400 || r.status === 404 || r.status === 403 ? 'A rotina ainda não gravou o painel desta página. Ele aparece depois da primeira execução dela.' : `o servidor respondeu ${r.status}`); return r; };
+  const pausa = (ms) => new Promise((ok) => setTimeout(ok, ms));
+
+  window.AMBIENTE = {
+    previa: false,
+    sair,
+    get projetos() { return projetos; },
+    get projeto() { return projeto; },
+    trocarDeProjeto: (id) => { lembrar(id); location.reload(); },
+    estado: async () => (await arquivo(`${projeto}/estado.json`)).json(),
+    comando: async (c) => (await json('/rest/v1/rv_painel_comandos', { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'return=representation' }, body: JSON.stringify({ projeto, comando: c }) }))[0],
+    // Espera a rotina aplicar o pedido: olha a linha a cada cinco segundos, por até cinco minutos.
+    aguardar: async (id) => {
+      for (let volta = 0; volta < 60; volta++) {
+        await pausa(5000);
+        const [linha] = await json(`/rest/v1/rv_painel_comandos?select=estado,resultado&id=eq.${id}`).catch(() => [null]);
+        if (linha && linha.estado !== 'novo') return linha;
+      }
+      return null;
+    },
+    conversar: async (texto) => {
+      const r = await chamar('/functions/v1/rv-cerebro', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projeto, texto }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.erro || `o servidor respondeu ${r.status}`);
+      return d;
+    },
+    historico: async () => (await json(`/rest/v1/rv_painel_conversa?select=de,texto,propostas&projeto=eq.${projeto}&order=id.desc&limit=30`)).reverse(),
+  };
+
+  // Depois do login: vê de que páginas ele cuida, busca o programa do painel na área privada e põe para rodar.
+  async function abrir() {
+    projetos = await json('/rest/v1/rv_projetos?select=id,nome,arroba&order=nome');
+    if (!projetos.length) throw new Error('Este login não tem acesso a nenhuma página.');
+    projeto = (projetos.find((p) => p.id === lembrado()) || projetos[0]).id;
+    const [base, estilo, programa] = await Promise.all(['base.css', 'painel.css', 'app.js'].map(async (n) => (await arquivo(`_programa/${n}`)).text()));
+    document.head.insertAdjacentHTML('beforeend', `<style>${base}\n${estilo}</style>`);
+    $('#porta').remove();
+    const s = document.createElement('script');
+    s.textContent = programa;
+    document.body.appendChild(s);
+  }
+  function mostrarPorta(recado, bom) {
+    $('#porta').hidden = false; $('#entrar').hidden = false; $('#criar').hidden = true;
+    $('#recado').textContent = recado || ''; $('#recado').classList.toggle('bom', Boolean(bom)); $('#botao').disabled = false;
+  }
+  function mostrarCriacao() { $('#porta').hidden = false; $('#entrar').hidden = true; $('#criar').hidden = false; }
+
+  $('#entrar').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    $('#botao').disabled = true; $('#recado').textContent = '';
+    try { await autenticar('password', { email: $('#email').value.trim(), password: $('#senha').value }); $('#senha').value = ''; await abrir(); }
+    catch (erro) { if (sessao && !/conferem|entrar agora/.test(erro.message)) { sessao = null; guardar(null); } mostrarPorta(erro.message); }
+  });
+
+  // "Esqueci a senha": o Supabase manda um e-mail com um endereço que volta para esta página.
+  $('#esqueci').addEventListener('click', async () => {
+    const email = $('#email').value.trim();
+    if (!email) return mostrarPorta('Escreva o seu e-mail acima e toque de novo em "Esqueci a senha".');
+    const volta = encodeURIComponent(location.origin + location.pathname);
+    const r = await fetch(`${BASE}/auth/v1/recover?redirect_to=${volta}`, { method: 'POST', headers: { apikey: CHAVE, 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) }).catch(() => null);
+    if (r && r.ok) mostrarPorta('Se esse e-mail tem acesso, chegou uma mensagem com o endereço para criar outra senha.', true);
+    else mostrarPorta(r && r.status === 429 ? 'Já pedi há pouco. Espere alguns minutos e tente de novo.' : 'Não consegui pedir agora. Tente de novo.');
+  });
+
+  // Quem chega pelo convite ou pelo "esqueci a senha" traz um crachá provisório no endereço: cria a senha aqui.
+  $('#criar').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const nova = $('#nova').value;
+    if (nova !== $('#nova2').value) { $('#recado2').textContent = 'As duas senhas não são iguais.'; return; }
+    $('#botao2').disabled = true; $('#recado2').textContent = '';
+    try {
+      const r = await fetch(`${BASE}/auth/v1/user`, { method: 'PUT', headers: { apikey: CHAVE, Authorization: `Bearer ${await cracha()}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ password: nova }) });
+      if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(r.status === 422 ? `A senha não foi aceita${d.msg ? `: ${d.msg}` : ''}.` : 'Não consegui guardar a senha. Peça outro e-mail em "Esqueci a senha".'); }
+      $('#nova').value = ''; $('#nova2').value = '';
+      await abrir();
+    } catch (erro) { $('#recado2').textContent = erro.message; $('#botao2').disabled = false; }
+  });
+
+  const chegada = new URLSearchParams(location.hash.slice(1));
+  if (chegada.get('access_token')) {
+    sessao = { acesso: chegada.get('access_token'), renovar: chegada.get('refresh_token'), vence: Date.now() + Number(chegada.get('expires_in') || 3600) * 1000 };
+    guardar(sessao);
+    history.replaceState(null, '', location.pathname);
+    if (['invite', 'recovery', 'signup'].includes(chegada.get('type'))) mostrarCriacao();
+    else abrir().catch(() => { sessao = null; guardar(null); mostrarPorta(); });
+  } else if (chegada.get('error')) {
+    history.replaceState(null, '', location.pathname);
+    mostrarPorta('Esse endereço do e-mail venceu ou já foi usado. Toque em "Esqueci a senha" para receber outro.');
+  } else if (sessao) abrir().catch((erro) => { sessao = null; guardar(null); mostrarPorta(/acesso/.test(erro.message) ? erro.message : ''); });
+  else mostrarPorta();
+})();
+</script>
+</body>
+</html>
