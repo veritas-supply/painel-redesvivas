@@ -3,5 +3,5 @@
 // NUNCA cole aqui a chave secreta (sb_secret_ ou service_role).
 window.PAINEL = {
   url: 'https://tjmwcmdsmckpkknyufef.supabase.co',
-  chave: 'COLE_AQUI',
+  chave: 'sb_publishable_LCb1N2keKWb_Pnu3WbNa0A_vh1JezHq',
 };
